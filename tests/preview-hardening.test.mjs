@@ -24,7 +24,7 @@ test("fail-closed Preview: ENV, chiave Test, price Test e relay", () => {
   assert.match(checkout, /STRIPE_KEY_NOT_TEST/);
   assert.match(checkout, /PRICE_NOT_TEST/);
   assert.match(checkout, /RELAY_NOT_CONFIGURED/);
-  assert.match(checkout, /price_1UgLzP1cfqUaCrbBwlWvsuNa/);
+  assert.match(checkout, /price_1Ugm2R1cfqUaCrbBRJAnOoiV/);
 });
 
 test("idempotenza stabile per request_id", () => {

@@ -1,5 +1,6 @@
-// Stub di test per next/server: riproduce solo NextResponse.json e cookies.set.
+// Stub di test per next/server: riproduce solo NextRequest e NextResponse.json/cookies.set.
 // Next non può essere caricato come modulo nudo in Node; la logica testata è quella della rotta.
+export class NextRequest extends Request {}
 export const NextResponse = {
   json(body, init = {}) {
     const headers = new Headers(init.headers || {});

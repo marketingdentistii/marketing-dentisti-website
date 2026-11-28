@@ -1,14 +1,17 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 
 export default function StripeCheckoutButton() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef<string | null>(null);
 
   const handleClick = async () => {
     setLoading(true);
     setError(null);
+    if (!requestIdRef.current) requestIdRef.current = crypto.randomUUID();
+    const requestId = requestIdRef.current;
 
     try {
       // Redirect diretto a Stripe Checkout
@@ -17,7 +20,7 @@ export default function StripeCheckoutButton() {
       const res = await fetch('/api/create-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ request_id: requestId }),
       });
 
       const data = await res.json();

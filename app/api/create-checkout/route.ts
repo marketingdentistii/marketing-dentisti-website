@@ -5,7 +5,7 @@ import { relayCheckoutStart } from "../../../lib/relay";
 
 export const runtime = "edge";
 
-const TEST_PRICE_ID = "price_1UgLzP1cfqUaCrbBwlWvsuNa";
+const TEST_PRICE_ID = "price_1Ugm2R1cfqUaCrbBRJAnOoiV";
 
 function fail(code: string, status = 503) {
   return NextResponse.json({ error: code }, { status });
