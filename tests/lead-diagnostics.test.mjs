@@ -17,6 +17,7 @@ registerHooks({
 });
 
 process.env.MD01_IDENTITY_WEBHOOK_URL = "https://example.invalid/webhook/md-01-identity-test";
+process.env.MD01_IDENTITY_RELAY_SECRET_V2 = "local-relay-v2-test";
 process.env.MD01_IDENTITY_RELAY_SECRET = "local-relay-test";
 process.env.MD_CONTACT_CONTEXT_SECRET = "local-test-secret";
 
@@ -26,7 +27,7 @@ const ALLOWED_LOG_KEYS = new Set([
   "submission_id", "category", "error_name", "error_code", "remote_status", "duration_ms",
 ]);
 const SENSITIVE = [
-  "qa-e2e@example.invalid", "QA E2E", "Studio QA Test", "local-relay-test",
+  "qa-e2e@example.invalid", "QA E2E", "Studio QA Test", "local-relay-test", "local-relay-v2-test",
   "example.invalid/webhook", "md_contact_ctx", "Unauthorized", "Forbidden",
 ];
 
@@ -194,4 +195,53 @@ test("validazione form e fail-closed invariati", async () => {
   } finally {
     process.env.MD01_IDENTITY_WEBHOOK_URL = original;
   }
+});
+
+test("header X-MD03-Relay-Secret usa esclusivamente il valore V2", async () => {
+  const calls = [];
+  const r = await run(async (_url, init) => {
+    calls.push(init);
+    return okIdentity();
+  });
+  assert.equal(r.status, 200);
+  assert.equal(calls[0].headers["X-MD03-Relay-Secret"], process.env.MD01_IDENTITY_RELAY_SECRET_V2);
+  assertNoSensitive(r.lines);
+});
+
+test("V2 assente: fail-closed anche se la vecchia variabile e presente", async () => {
+  const v2 = process.env.MD01_IDENTITY_RELAY_SECRET_V2;
+  delete process.env.MD01_IDENTITY_RELAY_SECRET_V2;
+  try {
+    const r = await run(async () => okIdentity());
+    assert.equal(r.status, 503);
+    assert.equal(r.payload.error, "IDENTITY_NOT_CONFIGURED");
+    assert.equal(r.logs.length, 0);
+  } finally {
+    process.env.MD01_IDENTITY_RELAY_SECRET_V2 = v2;
+  }
+});
+
+test("V2 vuota: fail-closed senza chiamare n8n", async () => {
+  const v2 = process.env.MD01_IDENTITY_RELAY_SECRET_V2;
+  process.env.MD01_IDENTITY_RELAY_SECRET_V2 = "";
+  let called = false;
+  try {
+    const r = await run(async () => { called = true; return okIdentity(); });
+    assert.equal(r.status, 503);
+    assert.equal(r.payload.error, "IDENTITY_NOT_CONFIGURED");
+    assert.equal(called, false);
+  } finally {
+    process.env.MD01_IDENTITY_RELAY_SECRET_V2 = v2;
+  }
+});
+
+test("codice usa V2 e non contiene fallback alla vecchia variabile", () => {
+  const lead = readFileSync(new URL("../app/api/lead/route.ts", import.meta.url), "utf8");
+  assert.match(lead, /process\.env\.MD01_IDENTITY_RELAY_SECRET_V2/);
+  assert.doesNotMatch(lead, /process\.env\.MD01_IDENTITY_RELAY_SECRET(?!_V2)/);
+  for (const category of ["TRANSPORT_ERROR", "HTTP_ERROR", "RESPONSE_INVALID"]) {
+    assert.ok(lead.includes(category), `categoria ${category} mancante`);
+  }
+  assert.match(lead, /X-MD03-Relay-Secret/);
+  assert.match(lead, /submission_id.*category.*remote_status.*duration_ms/s);
 });

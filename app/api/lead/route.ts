@@ -40,7 +40,7 @@ export async function POST(req: Request) {
 
   const submissionId = `sub_${crypto.randomUUID()}`;
   const identityUrl = process.env.MD01_IDENTITY_WEBHOOK_URL;
-  const relaySecret = process.env.MD01_IDENTITY_RELAY_SECRET;
+  const relaySecret = process.env.MD01_IDENTITY_RELAY_SECRET_V2;
   if (!identityUrl || !relaySecret) return NextResponse.json({ error: "IDENTITY_NOT_CONFIGURED" }, { status: 503 });
 
   const started = Date.now();
