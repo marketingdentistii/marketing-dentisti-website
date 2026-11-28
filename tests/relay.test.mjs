@@ -32,6 +32,7 @@ test("relay accetta emitted=true e usa header autenticato", async () => {
   assert.equal(body.session_created, true);
   assert.equal(body.environment, "TEST");
   assert.equal(body.contact_id, base.contactId);
+  assert.ok(body.consent_version && body.consent_source, "consent metadata must be non-empty");
 });
 
 test("relay riconosce duplicato senza nuovo evento", async () => {
