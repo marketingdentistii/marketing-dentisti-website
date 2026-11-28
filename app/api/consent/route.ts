@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { COOKIE_NAME, verifyContext } from "../../../lib/contact-context";
 
-export const runtime = "nodejs";
+export const runtime = "edge";
 
 /**
  * Contratto API per consenso marketing esplicito e facoltativo.
@@ -10,7 +10,7 @@ export const runtime = "nodejs";
  * NON viene attivato e nessuna chiamata a MD-02 viene effettuata.
  */
 export async function POST(req: Request) {
-  const ctx = verifyContext(req.headers.get("cookie")?.split(";").map(c => c.trim()).find(c => c.startsWith(`${COOKIE_NAME}=`))?.slice(COOKIE_NAME.length + 1));
+  const ctx = await verifyContext(req.headers.get("cookie")?.split(";").map(c => c.trim()).find(c => c.startsWith(`${COOKIE_NAME}=`))?.slice(COOKIE_NAME.length + 1));
   if (!ctx) return NextResponse.json({ success: false, code: "NO_CONTACT_CONTEXT" }, { status: 401 });
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return NextResponse.json({ success: false, code: "INVALID_PAYLOAD" }, { status: 400 }); }
