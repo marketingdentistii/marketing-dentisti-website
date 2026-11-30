@@ -1,64 +1,80 @@
-import { NextRequest, NextResponse } from 'next/server';
-import Stripe from 'stripe';
+import { NextRequest, NextResponse } from "next/server";
+import Stripe from "stripe";
+import { COOKIE_NAME, verifyContext } from "../../../lib/contact-context";
+import { relayCheckoutStart } from "../../../lib/relay";
 
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!);
+export const runtime = "edge";
 
-/**
- * Legge il coupon LANCIO37 esistente su Stripe e verifica che sia ancora applicabile.
- * Restituisce { id } se il coupon esiste, è valido e ha ancora redemption disponibili,
- * altrimenti null (il checkout esce a prezzo pieno, senza errori).
- *
- * Campi Stripe attuali: `valid` (sostituisce `active`, deprecato e non più restituito)
- * e `times_redeemed` (il vecchio `times_used` non esiste). `max_redemptions` è null
- * quando il coupon non ha un tetto di utilizzi.
- */
-async function findLancio37Coupon(): Promise<{ id: string } | null> {
-  const coupons = await stripe.coupons.list({ limit: 100 });
+const TEST_PRICE_ID = "price_1Ugm2R1cfqUaCrbBRJAnOoiV";
 
-  for (const coupon of coupons.data) {
-    // Il coupon si chiama LANCIO37 ma il suo id è generato da Stripe: va cercato per nome.
-    if (coupon.name !== 'LANCIO37') continue;
+function fail(code: string, status = 503) {
+  return NextResponse.json({ error: code }, { status });
+}
 
-    // valid === false quando il coupon è scaduto, cancellato o disattivato a mano
-    if (coupon.valid === false) continue;
-
-    // Con tetto di utilizzi raggiunto il coupon è esaurito
-    const maxRedemptions = coupon.max_redemptions;
-    if (maxRedemptions !== null && coupon.times_redeemed >= maxRedemptions) continue;
-
-    return { id: coupon.id };
-  }
-
-  return null;
+async function deriveOrderId(requestId: string, contactId: string): Promise<string> {
+  const secret = process.env.MD_CONTACT_CONTEXT_SECRET;
+  if (!secret) throw new Error("MD_CONTACT_CONTEXT_SECRET missing");
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${requestId}:${contactId}`)));
+  const hex = Array.from(digest, b => b.toString(16).padStart(2, "0")).join("");
+  return `ord_${hex.slice(0, 24)}`;
 }
 
 export async function POST(request: NextRequest) {
-  try {
-    const origin = request.headers.get('origin') || 'https://marketing-dentisti.it';
+  if (process.env.MD_CHECKOUT_ENVIRONMENT !== "TEST") return fail("ENVIRONMENT_NOT_TEST");
+  const stripeKey = process.env.STRIPE_SECRET_KEY || "";
+  if (!/^(sk_test_|rk_test_)/.test(stripeKey)) return fail("STRIPE_KEY_NOT_TEST");
+  if (process.env.MD_CHECKOUT_PRICE_ID !== TEST_PRICE_ID) return fail("PRICE_NOT_TEST");
+  if (!process.env.MD03_CHECKOUT_START_URL || !process.env.MD03_CHECKOUT_START_RELAY_SECRET) return fail("RELAY_NOT_CONFIGURED");
 
-    // Legge il coupon esistente — se esaurito o inesistente, discounts=[] → prezzo pieno
-    const coupon = await findLancio37Coupon();
-
-    const session = await stripe.checkout.sessions.create({
-      mode: 'payment',
-      customer_email: undefined,          // nessuna email qui: Stripe la chiede al checkout
-      metadata: { product_type: 'kit_base' },
-      line_items: [
-        { price: 'price_1Ucuk61cfqUaCrbBkWsXmIx5', quantity: 1 },
-      ],
-      // Lo sconto è applicato quando il coupon esiste, è valido e ha redemption disponibili.
-      // Se esaurito (10 usi), scaduto o cancellato, discounts=[] → checkout €97 senza errori.
-      discounts: coupon ? [{ coupon: coupon.id }] : [],
-      billing_address_collection: 'auto',
-      success_url: `${origin}/grazie-kit-base?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/kit-base`,
-    });
-
-    return NextResponse.json({ url: session.url });
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : 'Errore durante la creazione del checkout';
-    return NextResponse.json({ error: message }, { status: 500 });
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return fail("INVALID_PAYLOAD", 400); }
+  const requestId = String(body.request_id || "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+    return fail("REQUEST_ID_INVALID", 400);
   }
-}
 
-export const runtime = 'edge';
+  const rawCookie = request.headers.get("cookie")?.split(";").map(c => c.trim()).find(c => c.startsWith(`${COOKIE_NAME}=`));
+  const context = await verifyContext(rawCookie?.slice(COOKIE_NAME.length + 1));
+  const contactId = context?.contact_id || "anonymous";
+  const orderId = await deriveOrderId(requestId, contactId);
+  const idempotencyKey = `checkout:${orderId}:${contactId}`;
+
+  const stripe = new Stripe(stripeKey);
+  const origin = request.headers.get("origin") || "https://marketing-dentisti.it";
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment",
+    customer_email: undefined,
+    client_reference_id: orderId,
+    metadata: {
+      product_type: "kit_base",
+      order_id: orderId,
+      environment: "TEST",
+      ...(context ? { contact_id: context.contact_id, email_id: context.email_id } : {}),
+    },
+    line_items: [{ price: TEST_PRICE_ID, quantity: 1 }],
+    billing_address_collection: "auto",
+    success_url: `${origin}/grazie-kit-base?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${origin}/kit-base`,
+  }, { idempotencyKey });
+
+  if (context) {
+    const relay = await relayCheckoutStart({
+      eventId: `evt_cs_${orderId}`,
+      orderId,
+      sessionId: session.id,
+      contactId: context.contact_id,
+      startedAt: new Date().toISOString(),
+      consentGranted: context?.consent_granted === true,
+      consentVersion: context?.consent_version || "",
+      consentSource: context?.consent_source || "",
+    });
+    if (!relay.ok) {
+      return NextResponse.json({
+        error: "CHECKOUT_START_NOT_REGISTERED", order_id: orderId, session_id: session.id,
+        reason: relay.error, recovery: "Ripetere con lo stesso request_id: order_id, idempotency key ed event_id sono stabili.",
+      }, { status: 503 });
+    }
+  }
+  return NextResponse.json({ url: session.url, order_id: orderId });
+}
