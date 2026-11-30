@@ -4,7 +4,7 @@
 
 1. Approvazione privacy e dati del titolare; `MD_MARKETING_EMAIL_V1` resta `draft`.
 2. Price Live approvato e segreti Production dedicati disponibili.
-3. Data Core Production (`md_*_prod") inizializzato e workflow Production pubblicati ma inattivi.
+3. Data Core Production (tabelle `md_*_prod`) inizializzato e workflow Production pubblicati ma inattivi.
 4. Permessi di scrittura Cloudflare: il token attuale e' **read-only** e non consente di configurare Pages, Worker o segreti.
 
 ## Rilascio (solo con autorizzazione esplicita)
